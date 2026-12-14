@@ -1,6 +1,7 @@
 package com.ioshud.volume;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -13,24 +14,29 @@ import android.util.AttributeSet;
 import android.view.View;
 
 /**
- * The HUD itself. Everything is drawn by hand so the proportions, the material
- * and the icon inversion match iOS exactly, and so it renders identically on
- * every Android version (no OEM widget styling involved).
+ * The HUD: a vertical capsule on the left edge of the screen, fill rising from
+ * the bottom, speaker at the bottom. Everything is drawn by hand so the
+ * proportions and the icon inversion match the reference exactly and render the
+ * same on every Android version.
  *
  * Lifecycle after the last volume change:
  *
- *   0 ms      -> 1000 ms   full pill, holds
- *   1000 ms   -> 1300 ms   collapses into a thin line
+ *   0 ms      -> 1000 ms   full capsule, holds
+ *   1000 ms   -> 1300 ms   collapses into a thin line at the left edge
  *   1300 ms   -> 2200 ms   sits as a line
  *   2200 ms   -> 2560 ms   slides off the left edge and fades
  *   2560 ms                removed from the window
  *
- * Any new volume change restarts the clock at 0 ms and re-expands the pill.
+ * The capsule also *opens* from a line on the way in, so entering and leaving
+ * use the same gesture.
  */
 public class VolumeHudView extends View {
 
     public interface Listener {
         void onHudHidden();
+
+        /** The window needs repositioning (rotation / size change). */
+        void onGeometryChanged();
     }
 
     /* --- the dismiss timeline, in milliseconds --- */
@@ -39,9 +45,9 @@ public class VolumeHudView extends View {
     private static final long LINE_HOLD_MS = 900L;
     private static final long EXIT_MS = 360L;
 
-    /** How far the pill shrinks on each axis when it collapses to a line. */
-    private static final float COLLAPSE_X = 0.62f;
-    private static final float COLLAPSE_Y = 0.90f;
+    /** Horizontal squeeze at rest (a line) and fully collapsed. */
+    private static final float OPEN_LINE = 0.10f;
+    private static final float COLLAPSED_LINE = 0.12f;
 
     private static final float STEPS = 16f;
     private static final int COLOR_MATERIAL = 0xB32B2B2F;   // translucent dark material
@@ -60,12 +66,11 @@ public class VolumeHudView extends View {
     private final RectF tmp = new RectF();
 
     private final float pad;
-    private final float hudW;
-    private final float hudH;
-    private final float radius;
-    private final float iconSize;
-    private final float iconLeft;
-    private final float rise;
+    private float hudW;      // capsule width
+    private float hudH;      // capsule height
+    private float radius;
+    private float iconSize;
+    private float iconBottom;
 
     private final Spring appear = new Spring(0f);
     private final Spring fill = new Spring(0.5f);
@@ -82,7 +87,7 @@ public class VolumeHudView extends View {
     private long shownAt;
     private boolean timelineActive;
     private boolean pinned;          // in-app preview: never auto-dismiss
-    float collapse;                  // 0 = full pill, 1 = a line (package-private for tests)
+    float collapse;                  // 0 = full capsule, 1 = a line
     float exit;                      // 0 = in place, 1 = off the left edge
 
     public VolumeHudView(Context context) {
@@ -95,16 +100,7 @@ public class VolumeHudView extends View {
 
     public VolumeHudView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        float d = getResources().getDisplayMetrics().density;
-        float sw = getResources().getDisplayMetrics().widthPixels;
-
-        hudW = Math.min(dp(192f), Math.max(dp(158f), sw * 0.46f));
-        hudH = hudW * 0.2778f;
-        radius = hudH / 2f;
-        iconSize = hudH * 0.52f;
-        iconLeft = hudW * 0.0778f;
         pad = dp(6f);
-        rise = dp(14f);
 
         bgPaint.setStyle(Paint.Style.FILL);
         bgPaint.setColor(COLOR_MATERIAL);
@@ -116,14 +112,41 @@ public class VolumeHudView extends View {
         glyphPaint.setStrokeJoin(Paint.Join.ROUND);
 
         strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeWidth(Math.max(1f, d * 0.75f));
+        strokePaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * 0.75f));
         strokePaint.setColor(0x33FFFFFF);
 
-        shinePaint.setShader(new LinearGradient(0f, 0f, 0f, hudH,
-                0x26FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-
+        computeMetrics();
         buildGlyph();
         setLayerType(LAYER_TYPE_HARDWARE, null);
+    }
+
+    /**
+     * Sized from the current screen so it stays proportionate in landscape and
+     * on tablets. Called again whenever the configuration changes.
+     */
+    private void computeMetrics() {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+
+        hudW = Math.min(dp(60f), Math.max(dp(46f), sw * 0.155f));
+        // never taller than 40% of the screen, so landscape still fits
+        hudH = Math.min(hudW * 2.55f, sh * 0.40f);
+
+        radius = hudW / 2f;
+        iconSize = hudW * 0.44f;
+        iconBottom = hudW * 0.24f;
+
+        shinePaint.setShader(new LinearGradient(0f, 0f, hudW, 0f,
+                0x22FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+    }
+
+    @Override
+    protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        computeMetrics();
+        requestLayout();
+        invalidate();
+        if (listener != null) listener.onGeometryChanged();
     }
 
     public void setListener(Listener l) {
@@ -224,6 +247,10 @@ public class VolumeHudView extends View {
         if (listener != null) listener.onHudHidden();
     }
 
+    public boolean isShowing() {
+        return visible;
+    }
+
     /** Test hook: jump every spring to its target so one frame can be drawn. */
     void snapSprings() {
         appear.value = appear.target;
@@ -234,10 +261,6 @@ public class VolumeHudView extends View {
         icon.velocity = 0f;
         pulse.value = 1f;
         pulse.velocity = 0f;
-    }
-
-    public boolean isShowing() {
-        return visible;
     }
 
     private void start() {
@@ -355,70 +378,72 @@ public class VolumeHudView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float a = Math.max(0f, Math.min(1.06f, appear.value));
-        float scale = (0.88f + 0.12f * a) * (1f + 0.035f * (float) Math.sin(
-                Math.min(1f, Math.max(0f, pulse.value)) * Math.PI));
-        float ty = -rise * (1f - Math.min(1f, a));
+        // opens out of a line at the left edge, and closes back into one
+        float open = OPEN_LINE + (1f - OPEN_LINE) * a;
+        float squeeze = 1f - (1f - COLLAPSED_LINE) * collapse;
+        float sx = open * squeeze;
+
+        // a small pop when you hit 0 % or 100 %
+        float pulseScale = 1f + 0.035f * (float) Math.sin(
+                Math.min(1f, Math.max(0f, pulse.value)) * Math.PI);
+
         float alpha = Math.max(0f, Math.min(1f, a * 1.45f)) * (1f - 0.85f * exit);
         if (alpha <= 0.002f) return;
 
-        // collapsed box, centred on the full pill
-        float cw = hudW * (1f - COLLAPSE_X * collapse);
-        float ch = hudH * (1f - COLLAPSE_Y * collapse);
-        float ox = (hudW - cw) * 0.5f;
-        float oy = (hudH - ch) * 0.5f;
-        float r = ch * 0.5f;
+        // contents vanish quickly so only the shell is seen collapsing
+        float content = Math.max(0f, 1f - collapse * 3.2f)
+                * Math.min(1f, a * 1.8f);
+        float exitDx = -exit * (hudW + pad + dp(14f));
 
-        // the contents vanish quickly; only the shell shrinks
-        float content = Math.max(0f, 1f - collapse * 3.2f);
-        // travel just far enough for the collapsed line to clear the left edge of
-        // the window; the window itself sits ~10dp inside the screen edge
-        float exitDx = -exit * (pad + hudW * (1f - COLLAPSE_X) + dp(14f));
+        // animate the real width so the ends stay round all the way down to a
+        // line — scaling X would pinch them into a lens
+        float w = Math.max(dp(2f), hudW * sx);
+        float r = w / 2f;
 
         int save = canvas.save();
-        canvas.translate(pad, pad + hudH / 2f);
-        canvas.scale(scale, scale);
-        canvas.translate(0f, -hudH / 2f + ty);
-        canvas.translate(exitDx, 0f);
+        canvas.translate(pad + exitDx, pad);
+        canvas.scale(1f, pulseScale, 0f, hudH / 2f);
 
-        // pill
+        // capsule
         pillPath.reset();
-        tmp.set(ox, oy, ox + cw, oy + ch);
+        tmp.set(0f, 0f, w, hudH);
         pillPath.addRoundRect(tmp, r, r, Path.Direction.CW);
 
         bgPaint.setColor(COLOR_MATERIAL);
         bgPaint.setAlpha((int) (Color.alpha(COLOR_MATERIAL) * alpha));
         canvas.drawPath(pillPath, bgPaint);
 
-        // fill + glyphs are clipped to the pill
-        float fw = cw * Math.max(0f, Math.min(1f, fill.value));
+        // fill rises from the bottom
+        float fh = hudH * Math.max(0f, Math.min(1f, fill.value));
+        float splitY = hudH - fh;
+
         int c1 = canvas.save();
         canvas.clipPath(pillPath);
 
         if (content > 0.001f) {
             fillPaint.setColor(COLOR_FILL);
             fillPaint.setAlpha((int) (255 * alpha * content));
-            tmp.set(ox, oy, ox + fw, oy + ch);
+            tmp.set(0f, splitY, w, hudH);
             canvas.drawRect(tmp, fillPaint);
 
-            // subtle top shine
+            // soft edge on the fill, like a liquid surface
             shinePaint.setAlpha((int) (255 * alpha * content));
-            canvas.drawRect(ox, oy, ox + cw, oy + ch, shinePaint);
+            canvas.drawRect(0f, splitY, w, hudH, shinePaint);
         }
 
-        // hairline inner border
         strokePaint.setAlpha((int) (0x33 * alpha));
         canvas.drawPath(pillPath, strokePaint);
 
         if (content > 0.001f) {
-            // glyph: white part right of the fill edge, dark part left of it
+            // glyph inverts exactly at the fill line: white above it, dark below
             canvas.save();
-            canvas.clipRect(fw, 0f, hudW, hudH);
-            drawGlyph(canvas, Color.WHITE, alpha * content);
+            canvas.clipRect(0f, 0f, w, splitY);
+            drawGlyph(canvas, Color.WHITE, alpha * content, w);
             canvas.restore();
 
             canvas.save();
-            canvas.clipRect(0f, 0f, fw, hudH);
-            drawGlyph(canvas, COLOR_GLYPH_DARK, alpha * content);
+            canvas.clipRect(0f, splitY, w, hudH);
+            drawGlyph(canvas, COLOR_GLYPH_DARK, alpha * content, w);
             canvas.restore();
         }
 
@@ -426,14 +451,15 @@ public class VolumeHudView extends View {
         canvas.restoreToCount(save);
     }
 
-    private void drawGlyph(Canvas canvas, int color, float alpha) {
+    private void drawGlyph(Canvas canvas, int color, float alpha, float w) {
         float s = iconSize / 24f;
         float s1 = Math.min(1f, icon.value / 0.55f);
         float s2 = Math.min(1f, Math.max(0f, (icon.value - 0.4f) / 0.6f));
         boolean muted = step == 0;
 
         int save = canvas.save();
-        canvas.translate(iconLeft, hudH / 2f - iconSize / 2f);
+        // centred horizontally, sitting near the bottom of the capsule
+        canvas.translate((w - iconSize) / 2f, hudH - iconBottom - iconSize);
         canvas.scale(s, s);
 
         int a = (int) (Color.alpha(color) * alpha);

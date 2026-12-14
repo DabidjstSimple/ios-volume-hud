@@ -2,8 +2,10 @@
 
 ![Preview](preview.png)
 
-A recreation of the iPhone volume indicator: the pill, the material, the icon that inverts
-where the white fill passes under it, and the spring animations. Two builds are included.
+A recreation of the iOS volume indicator: a vertical capsule pinned to the left edge, the
+fill rising from the bottom, the icon inverting exactly where the fill passes under it, and
+the spring animations. It opens out of a line and closes back into one. Two builds are
+included.
 
 **Live demo:** https://dabidjstsimple.github.io/ios-volume-hud/ · **APK:** [Releases](../../releases/latest)
 
@@ -84,6 +86,10 @@ The two regression tests were checked against the old code: with the observer-on
 
 ### Limitations
 
+- **Landscape and rotation.** The window uses `Gravity.START | CENTER_VERTICAL`, so it stays on
+  the left edge and vertically centred without any manual maths; the left inset is re-read on
+  every configuration change because a cutout or the nav bar can end up on that side. The
+  capsule is also capped at 40 % of the screen height so it never overflows a short window.
 - The HUD shows the **media** stream (`volume_music`). Ring/notification volume changes
   don't trigger it — that's deliberate, iOS behaves the same way.
 - Some OEM skins (MIUI, ColorOS, EMUI) kill background services aggressively. If the HUD
@@ -144,8 +150,7 @@ Open `index.html`. On a phone, "Add to Home screen" installs it full-screen with
 bottom dock · the slider.
 
 Browsers can't read hardware volume keys — no web API exposes them — so the web build is
-driven by touch and the slider. It plays a soft synth pad whose gain follows the volume,
-so the changes are actually audible.
+driven by touch, the dock and the slider. It is silent: no audio is played or generated.
 
 ### The animation spec
 
@@ -154,7 +159,7 @@ curve, which is what gives it the iOS feel.
 
 | Element | Stiffness / damping | Notes |
 |---|---|---|
-| Entry | 430 / 27 | scale 0.88 → 1, translateY −14 → 0, opacity 0 → 1 with a slight overshoot |
+| Entry | 430 / 27 | width 0.10 → 1 (opens out of a line at the left edge), opacity 0 → 1 with a slight overshoot |
 | Fill | 330 / 27 | 250 / 23 when you jump more than two steps — big jumps spring harder |
 | Endpoint | 520 / 22 | a 3.5 % squash when you hit 0 % or 100 % |
 
@@ -163,7 +168,7 @@ The dismiss sequence is time-based, not spring-based, because it needs exact bea
 | Window | What happens |
 |---|---|
 | 0 → 1000 ms | full pill, holds |
-| 1000 → 1300 ms | collapses to a line (height 90 %, width 62 %, eased out; contents fade in the first ~90 ms) |
+| 1000 → 1300 ms | collapses to a line (width → 12 %, eased out; the glyph fades, the fill stays white) |
 | 1300 → 2200 ms | sits as a line |
 | 2200 → 2560 ms | slides off the left edge, eased in, fading as it goes |
 | 2560 ms | window removed |
@@ -180,10 +185,10 @@ one wave up to ~55 %, two waves above.
 
 | Token | Value |
 |---|---|
-| Pill | 180 × 50 dp, radius 25 dp (fully round) |
+| Capsule | 60 × 153 dp in portrait (width ≈ 15.5 % of the screen, height capped at 40 %), radius = half the width |
+| Position | left edge, 14 dp inset plus any cutout / nav-bar inset, vertically centred |
 | Material | `#2B2B2F` at 70 % opacity |
 | Fill | `#FFFFFF` |
 | Glyph over fill | `#111114` |
 | Glyph over material | `#FFFFFF` |
-| Glyph box | 26 dp, 14 dp from the left edge |
-| Position | 16 dp from the left, 6–8 dp below the status bar |
+| Glyph box | 44 % of the capsule width, centred horizontally, 24 % of the width above the bottom |

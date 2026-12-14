@@ -171,6 +171,47 @@ public class MainActivityTest {
         watcher.stop();
     }
 
+    /** The capsule must stay proportionate and fit on screen in landscape. */
+    @Test
+    @Config(qualifiers = "w844dp-h390dp-land")
+    public void hudFitsAndStaysProportionateInLandscape() {
+        Context app = RuntimeEnvironment.getApplication();
+        VolumeHudView view = new VolumeHudView(app, null);
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+
+        float density = app.getResources().getDisplayMetrics().density;
+        int screenH = app.getResources().getDisplayMetrics().heightPixels;
+        float pad = 6f * density;
+
+        float capsuleH = view.getMeasuredHeight() - pad * 2f;
+        float capsuleW = view.getMeasuredWidth() - pad * 2f;
+
+        assertTrue("capsule must not exceed 40% of the screen height",
+                capsuleH <= screenH * 0.40f + 1f);
+        assertTrue("capsule must stay a tall capsule, not a blob",
+                capsuleH > capsuleW * 1.5f);
+    }
+
+    /** Portrait keeps the reference proportions: ~15.5% of the screen width. */
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    public void hudUsesReferenceProportionsInPortrait() {
+        Context app = RuntimeEnvironment.getApplication();
+        VolumeHudView view = new VolumeHudView(app, null);
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+
+        float density = app.getResources().getDisplayMetrics().density;
+        int screenW = app.getResources().getDisplayMetrics().widthPixels;
+        float capsuleW = view.getMeasuredWidth() - 12f * density;
+
+        assertTrue("width should be ~15.5% of the screen", capsuleW / screenW > 0.13f
+                && capsuleW / screenW < 0.18f);
+    }
+
     private static void draw(View view) {
         view.measure(
                 View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.AT_MOST),

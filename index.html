@@ -11,9 +11,9 @@
 <link rel="manifest" href="manifest.json">
 <style>
   :root{
-    --hud-w: 180px;
-    --hud-h: 50px;
-    --hud-r: 25px;
+    --hud-w: 56px;
+    --hud-h: 142px;
+    --hud-r: 28px;
     --ease-out: cubic-bezier(.22,1,.36,1);
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bot: env(safe-area-inset-bottom, 0px);
@@ -123,15 +123,18 @@
   .hud{
     position:absolute;
     z-index:20;
-    top:62px; left:16px;
+    /* pinned to the left edge, centred vertically — the same in portrait
+       and landscape, because the centring is a percentage, not a pixel */
+    top:50%; left:16px;
+    margin-top:calc(var(--hud-h) / -2);
     width:var(--hud-w); height:var(--hud-h);
     border-radius:var(--hud-r);
     overflow:hidden;
-    transform-origin:18% 50%;
+    transform-origin:left center;
     will-change:transform,opacity;
     opacity:0;
     pointer-events:none;
-    background:rgba(72,72,78,.50);
+    background:rgba(52,52,58,.62);
     -webkit-backdrop-filter:blur(30px) saturate(150%);
     backdrop-filter:blur(30px) saturate(150%);
     box-shadow:
@@ -146,15 +149,14 @@
     .hud{background:rgba(28,28,32,.86);}
   }
   .hud-fill{
-    position:absolute; left:0; top:0; bottom:0; width:0;
-    background:linear-gradient(180deg,#ffffff,#fdfdfe 58%,#f4f4f7);
-    border-radius:var(--hud-r) 3px 3px var(--hud-r);
-    will-change:width;
+    position:absolute; left:0; right:0; bottom:0; height:0;
+    background:linear-gradient(90deg,#ffffff,#fdfdfe 58%,#f4f4f7);
+    border-radius:0;
+    will-change:height;
   }
-  .hud-fill::after{ /* liquid leading edge highlight */
-    content:""; position:absolute; right:0; top:0; bottom:0; width:14px;
-    background:linear-gradient(90deg,transparent,rgba(255,255,255,.85));
-    opacity:.55;
+  .hud-fill::after{ /* soft surface line where the liquid ends */
+    content:""; position:absolute; left:0; right:0; top:0; height:10px;
+    background:linear-gradient(180deg,rgba(0,0,0,.10),transparent);
   }
   .hud-shine{
     position:absolute; inset:0; pointer-events:none;
@@ -162,8 +164,8 @@
     mix-blend-mode:overlay;
   }
   .glyph{
-    position:absolute; left:14px; top:50%; width:26px; height:26px;
-    transform:translateY(-50%);
+    position:absolute; left:50%; bottom:13px; width:25px; height:25px;
+    transform:translateX(-50%);
     will-change:clip-path;
   }
   .glyph svg{display:block; width:26px; height:26px; overflow:visible;}
@@ -242,7 +244,13 @@
     .screen{border-radius:0;}
     .island{display:none;}
     .statusbar{height:calc(var(--safe-top) + 34px); padding:calc(var(--safe-top) + 8px) 20px 0;}
-    .hud{top:calc(var(--safe-top) + 44px); left:14px;}
+    /* left edge, vertically centred; the height is capped against the
+       viewport so landscape (and short windows) stay in frame */
+    .hud{
+      top:50%; left:14px;
+      --hud-w:58px; --hud-h:min(150px, 34vh); --hud-r:29px;
+      margin-top:calc(var(--hud-h) / -2);
+    }
     .hw{display:none;}
     .dock{
       left:50%; bottom:calc(var(--safe-bot) + 12px);
@@ -331,9 +339,6 @@
   </div>
   <div class="sep"></div>
   <div class="group">
-    <button class="iconbtn" id="btnSound" aria-pressed="true" aria-label="Toggle test sound">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M4.05 9.1c-.5 0-.9.4-.9.9v4c0 .5.4.9.9.9h2.42c.2 0 .39.06.55.18l3.2 2.5c.53.41 1.3.04 1.3-.63V7.05c0-.67-.77-1.04-1.3-.63l-3.2 2.5a.9.9 0 0 1-.55.18H4.05Z"/><path d="M15 8.6a4.8 4.8 0 0 1 0 6.8M17.7 5.9a8.6 8.6 0 0 1 0 12.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-    </button>
     <button class="iconbtn" id="btnDemo" aria-label="Play demo">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2c0-.9 1-1.5 1.8-1L19 11c.8.5.8 1.6 0 2.1L9.8 19.8c-.8.5-1.8-.1-1.8-1V5.2Z"/></svg>
     </button>
@@ -388,8 +393,17 @@
   const pct      = document.getElementById("pct");
   const screenEl = document.getElementById("screen");
 
-  const HUD_W = () => hud.offsetWidth || 172;
-  const HUD_H = () => hud.offsetHeight || 46;
+  // the capsule's natural size; cached because its width is animated
+  let baseW = 56, baseH = 142;
+  const HUD_W = () => baseW;
+  const HUD_H = () => baseH;
+
+  function measureHud() {
+    hud.style.width = "";
+    baseW = hud.offsetWidth || 56;
+    baseH = hud.offsetHeight || 142;
+    measureGlyph();
+  }
 
   // springs
   const fillSpring    = new Spring(0.5, { stiffness: 300, damping: 26 });
@@ -398,6 +412,11 @@
   const iconSpring    = new Spring(0,   { stiffness: 380, damping: 24 });
 
   let visible = false;
+  let glyphTop = 0, glyphH = 25;
+  function measureGlyph() {
+    glyphTop = gWhite.offsetTop || 0;
+    glyphH = gWhite.offsetHeight || 25;
+  }
   let dirty = true;
   let rafId = null;
 
@@ -505,7 +524,6 @@
     pct.textContent = Math.round((step / STEPS) * 100) + "%";
     slider.style.setProperty("--p", (step / STEPS) * 100 + "%");
     hud.setAttribute("aria-valuenow", Math.round((step / STEPS) * 100));
-    setSoundLevel(step / STEPS);
 
     if (changed || !visible) showHUD();
     kick();
@@ -530,42 +548,45 @@
      correct final frame instead of leaving the HUD invisible. */
   function paint() {
     const ap = Math.max(0, Math.min(1.06, appearSpring.value));
-    const scale = 0.88 + 0.12 * ap;
-    const ty = -14 * (1 - Math.min(1, ap));
     const op = Math.max(0, Math.min(1, ap * 1.45));
 
-    // endpoint squash (a tiny jiggle when you hit 0% or 100%)
+    // opens out of a line at the left edge, and closes back into one
+    const open = 0.10 + 0.90 * ap;
+    const squeeze = 1 - 0.88 * collapse;
+    const sx = open * squeeze;
+
+    // endpoint pop (a tiny jiggle when you hit 0% or 100%)
     const p = pulseSpring.value;
     const squash = 1 + 0.035 * Math.sin(Math.min(1, Math.max(0, p)) * Math.PI);
 
-    // collapse + slide-out
-    const sx = 1 - 0.62 * collapse;
-    const sy = 1 - 0.90 * collapse;
-    const dx = -exitP * (HUD_W() * 0.55 + 80);
-    const content = Math.max(0, 1 - collapse * 3.2);
+    const dx = -exitP * (HUD_W() + 30);
+    const content = Math.max(0, 1 - collapse * 3.2) * Math.min(1, ap * 1.8);
 
-    hud.style.transform =
-      `translate(${dx.toFixed(1)}px, ${ty.toFixed(2)}px) ` +
-      `scale(${(scale * squash * sx).toFixed(4)}, ${(scale * squash * sy).toFixed(4)})`;
+    // animate the real width so the ends stay round all the way down to a line
+    // (a scaleX would pinch them into a lens)
+    hud.style.width = Math.max(1, HUD_W() * sx).toFixed(2) + "px";
+    hud.style.transform = `translate(${dx.toFixed(1)}px, 0) scale(1, ${squash.toFixed(4)})`;
     hud.style.opacity = (op * (1 - 0.85 * exitP)).toFixed(3);
 
-    fill.style.opacity = content.toFixed(3);
+    // the fill squeezes with the capsule (it is scaled by the transform), so it
+    // keeps its colour all the way down to a line; only the glyph fades out
+    fill.style.opacity = "1";
     gWhite.style.opacity = content.toFixed(3);
     gDark.style.opacity = content.toFixed(3);
 
-    // fill
+    // fill rises from the bottom
+    const H = HUD_H();
     const f = Math.max(0, Math.min(1.02, fillSpring.value));
-    const w = HUD_W() * Math.min(1, f);
-    fill.style.width = w.toFixed(2) + "px";
-    const endR = f > 0.985 ? (HUD_H() / 2) + "px" : "3px";
-    fill.style.borderTopRightRadius = fill.style.borderBottomRightRadius = endR;
+    const fh = H * Math.min(1, f);
+    fill.style.height = fh.toFixed(2) + "px";
+    const splitY = H - fh;
 
-    // glyph: split the icon at the fill edge so it inverts (iOS behaviour)
-    const iconL = 14, iconR = 40;
-    const leftClip = Math.max(0, Math.min(26, w - iconL));
-    const rightClip = Math.max(0, Math.min(26, iconR - w));
-    gWhite.style.clipPath = `inset(0 0 0 ${leftClip.toFixed(2)}px)`;
-    gDark.style.clipPath = `inset(0 ${rightClip.toFixed(2)}px 0 0)`;
+    // glyph: invert exactly at the fill line. The clip is relative to the
+    // glyph's own box, so convert the split into local coordinates.
+    const gTop = glyphTop, gH = glyphH;
+    const local = Math.max(0, Math.min(gH, splitY - gTop));
+    gWhite.style.clipPath = `inset(0 0 ${(gH - local).toFixed(2)}px 0)`;
+    gDark.style.clipPath = `inset(${local.toFixed(2)}px 0 0 0)`;
 
     // waves / mute slash
     const iv = iconSpring.value;
@@ -619,66 +640,20 @@
   }
 
   /* ============================================================
-     Audio — so volume changes are actually audible
-     ============================================================ */
-  let actx = null, master = null, soundOn = true, audioReady = false;
-
-  function initAudio() {
-    if (actx) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    actx = new AC();
-    master = actx.createGain();
-    master.gain.value = 0;
-    const comp = actx.createDynamicsCompressor();
-    master.connect(comp).connect(actx.destination);
-
-    // gentle pad: A minor 9 chord, slow evolving
-    const freqs = [220, 261.63, 329.63, 392.0, 493.88];
-    freqs.forEach((fq, i) => {
-      const o = actx.createOscillator();
-      o.type = i % 2 ? "sine" : "triangle";
-      o.frequency.value = fq;
-      o.detune.value = (i - 2) * 4;
-      const g = actx.createGain();
-      g.gain.value = 0.11 / (i * 0.5 + 1);
-      const lfo = actx.createOscillator();
-      lfo.frequency.value = 0.06 + i * 0.017;
-      const lg = actx.createGain(); lg.gain.value = 0.05;
-      lfo.connect(lg).connect(g.gain);
-      o.connect(g).connect(master);
-      o.start(); lfo.start();
-    });
-    audioReady = true;
-    setSoundLevel(step / STEPS);
-  }
-
-  function setSoundLevel(v) {
-    if (!master || !actx) return;
-    const target = soundOn ? Math.pow(v, 1.6) * 0.5 : 0;
-    master.gain.setTargetAtTime(target, actx.currentTime, 0.045);
-  }
-
-  function unlockAudio() {
-    initAudio();
-    if (actx && actx.state === "suspended") actx.resume();
-  }
-
-  /* ============================================================
      Input
      ============================================================ */
   const clampStep = (n) => Math.max(0, Math.min(STEPS, n));
 
-  document.getElementById("btnUp").addEventListener("click", () => { unlockAudio(); setStep(step + 1); });
-  document.getElementById("btnDown").addEventListener("click", () => { unlockAudio(); setStep(step - 1); });
-  document.getElementById("btnVolUp").addEventListener("click", () => { unlockAudio(); setStep(step + 1); });
-  document.getElementById("btnVolDown").addEventListener("click", () => { unlockAudio(); setStep(step - 1); });
+  document.getElementById("btnUp").addEventListener("click", () => { setStep(step + 1); });
+  document.getElementById("btnDown").addEventListener("click", () => { setStep(step - 1); });
+  document.getElementById("btnVolUp").addEventListener("click", () => { setStep(step + 1); });
+  document.getElementById("btnVolDown").addEventListener("click", () => { setStep(step - 1); });
 
-  slider.addEventListener("input", (e) => { unlockAudio(); setStep(+e.target.value, { bounce: false }); });
+  slider.addEventListener("input", (e) => { setStep(+e.target.value, { bounce: false }); });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowUp" || e.key === "ArrowRight") { e.preventDefault(); unlockAudio(); setStep(step + 1); }
-    if (e.key === "ArrowDown" || e.key === "ArrowLeft") { e.preventDefault(); unlockAudio(); setStep(step - 1); }
+    if (e.key === "ArrowUp" || e.key === "ArrowRight") { e.preventDefault(); setStep(step + 1); }
+    if (e.key === "ArrowDown" || e.key === "ArrowLeft") { e.preventDefault(); setStep(step - 1); }
   }, { passive: false });
 
   // swipe on the screen (like a brightness/volume gesture)
@@ -691,27 +666,17 @@
     if (dragY == null) return;
     const dy = dragY - e.clientY;
     const next = clampStep(dragStart + Math.round(dy / 26));
-    if (next !== step) { unlockAudio(); setStep(next, { bounce: false }); }
+    if (next !== step) { setStep(next, { bounce: false }); }
   });
   const endDrag = () => { dragY = null; };
   screenEl.addEventListener("pointerup", endDrag);
   screenEl.addEventListener("pointercancel", endDrag);
   screenEl.addEventListener("pointerleave", endDrag);
 
-  // sound toggle
-  const btnSound = document.getElementById("btnSound");
-  btnSound.addEventListener("click", () => {
-    soundOn = !soundOn;
-    btnSound.setAttribute("aria-pressed", String(soundOn));
-    if (soundOn) unlockAudio();
-    setSoundLevel(step / STEPS);
-  });
-
   // demo
   let demoTimers = [];
   document.getElementById("btnDemo").addEventListener("click", () => {
     demoTimers.forEach(clearTimeout); demoTimers = [];
-    unlockAudio();
     const seq = [12, 13, 14, 15, 16, 14, 11, 8, 5, 2, 0, 3, 7, 10];
     seq.forEach((v, i) => demoTimers.push(setTimeout(() => setStep(v), i * 210)));
   });
@@ -730,6 +695,8 @@
       d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   }
   clock(); setInterval(clock, 15000);
+  measureHud();
+  window.addEventListener("load", measureHud);
 
   // On a phone the hardware keys never reach the browser, so tell people what works there.
   const hintEl = document.getElementById("hint");
@@ -747,7 +714,7 @@
   fillSpring.value = bootStep / STEPS;
   setTimeout(() => { setStep(bootStep, { bounce: false }); }, 400);
 
-  window.addEventListener("resize", () => { dirty = true; kick(); });
+  window.addEventListener("resize", () => { measureHud(); dirty = true; kick(); });
 
   /* offline / installable */
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {

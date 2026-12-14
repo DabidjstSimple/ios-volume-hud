@@ -14,6 +14,11 @@ import android.view.WindowMetrics;
  * Adds / removes the HUD window. The view owns its own dismiss timeline and
  * calls back when it is done, so there are no timers here to get out of sync
  * with the animation.
+ *
+ * The window is anchored to the left edge and centred vertically by the window
+ * manager itself, so rotation needs no manual maths — only the left inset has
+ * to be re-read, because in landscape a cutout or the navigation bar can sit on
+ * that side.
  */
 class HudOverlay {
 
@@ -63,6 +68,11 @@ class HudOverlay {
             public void onHudHidden() {
                 remove();
             }
+
+            @Override
+            public void onGeometryChanged() {
+                reposition();
+            }
         });
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -80,10 +90,11 @@ class HudOverlay {
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
 
-        p.gravity = Gravity.TOP | Gravity.START;
-        // the view carries a few dp of padding for its entry animation
-        p.x = Math.round(16 * density - 6 * density);
-        p.y = topInset() + Math.round(6 * density);
+        // START + CENTER_VERTICAL keeps it pinned to the left edge and centred,
+        // in portrait and landscape alike.
+        p.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        p.x = Math.round(14 * density) + leftInset();
+        p.y = 0;
 
         try {
             wm.addView(v, p);
@@ -95,6 +106,17 @@ class HudOverlay {
         view = v;
         lp = p;
         return true;
+    }
+
+    /** Re-apply the position after a rotation or a size change. */
+    private void reposition() {
+        if (view == null || lp == null) return;
+        lp.x = Math.round(14 * density) + leftInset();
+        lp.y = 0;
+        try {
+            wm.updateViewLayout(view, lp);
+        } catch (Throwable ignored) {
+        }
     }
 
     void remove() {
@@ -111,22 +133,18 @@ class HudOverlay {
         remove();
     }
 
-    /** Status bar height plus any display cutout — the HUD sits just below it. */
-    private int topInset() {
+    /** Cutout / navigation bar on the left side, in pixels. */
+    private int leftInset() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 WindowMetrics metrics = wm.getCurrentWindowMetrics();
                 WindowInsets insets = metrics.getWindowInsets();
                 Insets i = insets.getInsets(
-                        WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
-                return i.top;
+                        WindowInsets.Type.displayCutout() | WindowInsets.Type.navigationBars());
+                return i.left;
             } catch (Throwable ignored) {
             }
         }
-        int id = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (id > 0) {
-            return context.getResources().getDimensionPixelSize(id);
-        }
-        return Math.round(24 * density);
+        return 0;
     }
 }
