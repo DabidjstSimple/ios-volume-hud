@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.SystemClock;
+import android.util.AttributeSet;
 import android.view.View;
 
 /**
@@ -58,7 +59,15 @@ public class VolumeHudView extends View {
     private Listener listener;
 
     public VolumeHudView(Context context) {
-        super(context);
+        this(context, null);
+    }
+
+    public VolumeHudView(Context context, AttributeSet attrs) {
+        this(context, attrs, 0);
+    }
+
+    public VolumeHudView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
         float d = getResources().getDisplayMetrics().density;
         float sw = getResources().getDisplayMetrics().widthPixels;
 

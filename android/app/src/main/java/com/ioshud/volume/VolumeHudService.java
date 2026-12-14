@@ -140,10 +140,16 @@ public class VolumeHudService extends Service {
         b.addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
 
         Notification n = b.build();
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIFICATION_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFICATION_ID, n);
+            }
+        } catch (Throwable t) {
+            // e.g. ForegroundServiceStartNotAllowedException on aggressive OEM builds
+            isRunning = false;
+            stopSelf();
         }
     }
 

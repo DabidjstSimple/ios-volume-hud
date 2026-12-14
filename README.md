@@ -61,6 +61,12 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties
 
 Requires JDK 17+ and Android SDK 34. Output lands in `app/build/outputs/apk/debug/`.
 
+Run the tests (they inflate the real layout and draw the HUD at all 17 volume steps):
+
+```
+./gradlew test
+```
+
 ### Limitations
 
 - The HUD shows the **media** stream (`volume_music`). Ring/notification volume changes
