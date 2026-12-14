@@ -398,9 +398,26 @@
   const iconSpring    = new Spring(0,   { stiffness: 380, damping: 24 });
 
   let visible = false;
-  let hideTimer = null;
   let dirty = true;
   let rafId = null;
+
+  /* Dismiss timeline, in ms — mirrors VolumeHudView on the native side.
+       0      → 1000   full pill, holds
+       1000   → 1300   collapses into a thin line
+       1300   → 2200   sits as a line
+       2200   → 2560   slides off the left edge and fades            */
+  const HOLD_MS = 1000, COLLAPSE_MS = 300, LINE_HOLD_MS = 900, EXIT_MS = 360;
+  const TIMELINE_END = HOLD_MS + COLLAPSE_MS + LINE_HOLD_MS + EXIT_MS;
+
+  let timeline = false;
+  let shownAt = 0;
+  let collapse = 0;      // 0 = full pill, 1 = a line
+  let exitP = 0;         // 0 = in place, 1 = off the left edge
+  let freezeHud = false; // screenshot hook: hold the animation still
+  let frozenT = null;
+
+  const easeOut = (x) => { x = Math.max(0, Math.min(1, x)); const i = 1 - x; return 1 - i*i*i; };
+  const easeIn  = (x) => { x = Math.max(0, Math.min(1, x)); return x * x; };
 
   /* ============================================================
      HUD show / hide  (iOS: spring in from top, auto-dismiss)
@@ -416,20 +433,39 @@
       appearSpring.velocity = 0;
       hud.setAttribute("aria-hidden", "false");
     }
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(hideHUD, 1600);
+    // restart the dismiss timeline and un-collapse if it was already shrinking
+    shownAt = performance.now();
+    timeline = true;
+    collapse = 0;
+    exitP = 0;
     kick();
     ensureFrame();
   }
 
-  function hideHUD() {
-    clearTimeout(hideTimer);
+  function advanceTimeline(now) {
+    if (!timeline) return false;
+    const t = (frozenT !== null) ? frozenT : (now - shownAt);
+    const cAt = HOLD_MS, lAt = cAt + COLLAPSE_MS, eAt = lAt + LINE_HOLD_MS, dAt = eAt + EXIT_MS;
+
+    if (t < cAt) { collapse = 0; exitP = 0; }
+    else if (t < lAt) { collapse = easeOut((t - cAt) / COLLAPSE_MS); exitP = 0; }
+    else if (t < eAt) { collapse = 1; exitP = 0; }
+    else if (t < dAt) { collapse = 1; exitP = easeIn((t - eAt) / EXIT_MS); }
+    else { collapse = 1; exitP = 1; return frozenT === null; }
+    return false;
+  }
+
+  function finishHUD() {
+    timeline = false;
     visible = false;
-    appearSpring.config = { stiffness: 300, damping: 34 };
-    appearSpring.target = 0;
+    collapse = 0;
+    exitP = 0;
     hud.setAttribute("aria-hidden", "true");
-    kick();
-    ensureFrame();
+    hud.style.opacity = "0";
+    hud.style.transform = "translateY(-14px) scale(.88)";
+    fill.style.opacity = "1";
+    gWhite.style.opacity = "1";
+    gDark.style.opacity = "1";
   }
 
   /* ============================================================
@@ -502,9 +538,20 @@
     const p = pulseSpring.value;
     const squash = 1 + 0.035 * Math.sin(Math.min(1, Math.max(0, p)) * Math.PI);
 
+    // collapse + slide-out
+    const sx = 1 - 0.62 * collapse;
+    const sy = 1 - 0.90 * collapse;
+    const dx = -exitP * (HUD_W() * 0.55 + 80);
+    const content = Math.max(0, 1 - collapse * 3.2);
+
     hud.style.transform =
-      `translateY(${ty.toFixed(2)}px) scale(${(scale * squash).toFixed(4)})`;
-    hud.style.opacity = op.toFixed(3);
+      `translate(${dx.toFixed(1)}px, ${ty.toFixed(2)}px) ` +
+      `scale(${(scale * squash * sx).toFixed(4)}, ${(scale * squash * sy).toFixed(4)})`;
+    hud.style.opacity = (op * (1 - 0.85 * exitP)).toFixed(3);
+
+    fill.style.opacity = content.toFixed(3);
+    gWhite.style.opacity = content.toFixed(3);
+    gDark.style.opacity = content.toFixed(3);
 
     // fill
     const f = Math.max(0, Math.min(1.02, fillSpring.value));
@@ -543,13 +590,17 @@
     rafId = null;
     frameCount++;
 
+    const finished = advanceTimeline(now);
+
     appearSpring.step(dt);
     fillSpring.step(dt);
     pulseSpring.step(dt);
     iconSpring.step(dt);
     paint();
 
-    const moving = !appearSpring.settled || !fillSpring.settled ||
+    if (finished) { finishHUD(); return; }
+
+    const moving = timeline || !appearSpring.settled || !fillSpring.settled ||
       !pulseSpring.settled || !iconSpring.settled;
     if (moving) kick();
   }
@@ -690,7 +741,8 @@
      Boot: run the intro once so people see the animation
      ============================================================ */
   const params = new URLSearchParams(location.search);
-  if (params.has("hold")) hideHUD = () => {};
+  if (params.has("hold")) { freezeHud = true; frozenT = 0; }
+  if (params.has("t")) { freezeHud = true; frozenT = Math.max(0, +params.get("t")); }
   const bootStep = params.has("step") ? Math.max(0, Math.min(STEPS, +params.get("step"))) : 8;
   fillSpring.value = bootStep / STEPS;
   setTimeout(() => { setStep(bootStep, { bounce: false }); }, 400);

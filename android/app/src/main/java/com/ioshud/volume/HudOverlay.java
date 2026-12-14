@@ -4,8 +4,6 @@ import android.content.Context;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.WindowInsets;
@@ -13,8 +11,9 @@ import android.view.WindowManager;
 import android.view.WindowMetrics;
 
 /**
- * Adds / removes the HUD window. The window is created once and reused, so
- * repeated volume presses only re-run the animation — exactly like iOS.
+ * Adds / removes the HUD window. The view owns its own dismiss timeline and
+ * calls back when it is done, so there are no timers here to get out of sync
+ * with the animation.
  */
 class HudOverlay {
 
@@ -22,17 +21,11 @@ class HudOverlay {
     private final WindowManager wm;
     private final float density;
 
-    private static final long HOLD_MS = 1600L;
-
     private VolumeHudView view;
     private WindowManager.LayoutParams lp;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable dismiss = new Runnable() {
-        @Override
-        public void run() {
-            if (view != null) view.hide();
-        }
-    };
+
+    /** Last failure reason, surfaced in the app so problems are visible. */
+    String lastError;
 
     HudOverlay(Context context) {
         this.context = context.getApplicationContext();
@@ -45,14 +38,22 @@ class HudOverlay {
                 || Settings.canDrawOverlays(context);
     }
 
-    void show(int step) {
-        if (!canDraw()) return;
-        if (view == null) {
-            if (!add()) return;
+    /** @return true when the HUD is on screen. */
+    boolean show(int step) {
+        if (wm == null) {
+            lastError = "WindowManager unavailable";
+            return false;
+        }
+        if (!canDraw()) {
+            lastError = "Overlay permission not granted";
+            return false;
+        }
+        if (view == null && !add()) {
+            return false;
         }
         view.show(step);
-        handler.removeCallbacks(dismiss);
-        handler.postDelayed(dismiss, HOLD_MS);
+        lastError = null;
+        return true;
     }
 
     private boolean add() {
@@ -87,6 +88,8 @@ class HudOverlay {
         try {
             wm.addView(v, p);
         } catch (Throwable t) {
+            lastError = t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage());
             return false;
         }
         view = v;
@@ -105,7 +108,6 @@ class HudOverlay {
     }
 
     void destroy() {
-        handler.removeCallbacks(dismiss);
         remove();
     }
 

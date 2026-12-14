@@ -16,12 +16,32 @@ import android.view.View;
  * The HUD itself. Everything is drawn by hand so the proportions, the material
  * and the icon inversion match iOS exactly, and so it renders identically on
  * every Android version (no OEM widget styling involved).
+ *
+ * Lifecycle after the last volume change:
+ *
+ *   0 ms      -> 1000 ms   full pill, holds
+ *   1000 ms   -> 1300 ms   collapses into a thin line
+ *   1300 ms   -> 2200 ms   sits as a line
+ *   2200 ms   -> 2560 ms   slides off the left edge and fades
+ *   2560 ms                removed from the window
+ *
+ * Any new volume change restarts the clock at 0 ms and re-expands the pill.
  */
 public class VolumeHudView extends View {
 
     public interface Listener {
         void onHudHidden();
     }
+
+    /* --- the dismiss timeline, in milliseconds --- */
+    private static final long HOLD_MS = 1000L;
+    private static final long COLLAPSE_MS = 300L;
+    private static final long LINE_HOLD_MS = 900L;
+    private static final long EXIT_MS = 360L;
+
+    /** How far the pill shrinks on each axis when it collapses to a line. */
+    private static final float COLLAPSE_X = 0.62f;
+    private static final float COLLAPSE_Y = 0.90f;
 
     private static final float STEPS = 16f;
     private static final int COLOR_MATERIAL = 0xB32B2B2F;   // translucent dark material
@@ -57,6 +77,13 @@ public class VolumeHudView extends View {
     private boolean animating;
     private long lastMs;
     private Listener listener;
+
+    /* timeline state */
+    private long shownAt;
+    private boolean timelineActive;
+    private boolean pinned;          // in-app preview: never auto-dismiss
+    float collapse;                  // 0 = full pill, 1 = a line (package-private for tests)
+    float exit;                      // 0 = in place, 1 = off the left edge
 
     public VolumeHudView(Context context) {
         this(context, null);
@@ -103,6 +130,17 @@ public class VolumeHudView extends View {
         this.listener = l;
     }
 
+    /** Pinned views (the in-app preview) stay on screen and never auto-dismiss. */
+    public void setPinned(boolean value) {
+        pinned = value;
+        if (value) {
+            timelineActive = false;
+            collapse = 0f;
+            exit = 0f;
+            invalidate();
+        }
+    }
+
     private float dp(float v) {
         return v * getResources().getDisplayMetrics().density;
     }
@@ -140,8 +178,16 @@ public class VolumeHudView extends View {
             appear.c = 27f;
         }
         appear.target = 1f;
+
+        // restart the dismiss clock and un-collapse if it was already shrinking
+        collapse = 0f;
+        exit = 0f;
+        shownAt = SystemClock.uptimeMillis();
+        timelineActive = !pinned;
+
         setStep(volumeStep, wasHidden);
         start();
+        invalidate();
     }
 
     public void setStep(int v, boolean initial) {
@@ -165,13 +211,29 @@ public class VolumeHudView extends View {
         if (!initial) start();
     }
 
+    /** Remove immediately. The exit animation has already played by now. */
     public void hide() {
         if (!visible) return;
         visible = false;
-        appear.k = 300f;
-        appear.c = 34f;
-        appear.target = 0f;
-        start();
+        timelineActive = false;
+        animating = false;
+        lastMs = 0;
+        collapse = 0f;
+        exit = 0f;
+        invalidate();
+        if (listener != null) listener.onHudHidden();
+    }
+
+    /** Test hook: jump every spring to its target so one frame can be drawn. */
+    void snapSprings() {
+        appear.value = appear.target;
+        appear.velocity = 0f;
+        fill.value = fill.target;
+        fill.velocity = 0f;
+        icon.value = icon.target;
+        icon.velocity = 0f;
+        pulse.value = 1f;
+        pulse.velocity = 0f;
     }
 
     public boolean isShowing() {
@@ -186,6 +248,63 @@ public class VolumeHudView extends View {
         }
     }
 
+    /* ------------------------------------------------------------------
+       Timeline
+       ------------------------------------------------------------------ */
+    /** Snapshot of the dismiss sequence at a point in time. */
+    static final class Phase {
+        final float collapse;
+        final float exit;
+        final boolean done;
+
+        Phase(float collapse, float exit, boolean done) {
+            this.collapse = collapse;
+            this.exit = exit;
+            this.done = done;
+        }
+    }
+
+    /**
+     * Pure timing function: given the milliseconds since the last volume change,
+     * where is the pill? Kept static and clock-free so it can be unit-tested.
+     */
+    static Phase phaseAt(long t) {
+        long collapseAt = HOLD_MS;
+        long lineAt = collapseAt + COLLAPSE_MS;
+        long exitAt = lineAt + LINE_HOLD_MS;
+        long doneAt = exitAt + EXIT_MS;
+
+        if (t < collapseAt) return new Phase(0f, 0f, false);
+        if (t < lineAt) {
+            return new Phase(easeOut((t - collapseAt) / (float) COLLAPSE_MS), 0f, false);
+        }
+        if (t < exitAt) return new Phase(1f, 0f, false);
+        if (t < doneAt) {
+            return new Phase(1f, easeIn((t - exitAt) / (float) EXIT_MS), false);
+        }
+        return new Phase(1f, 1f, true);
+    }
+
+    /** @return true when the whole sequence has finished and the view can go. */
+    private boolean advanceTimeline(long now) {
+        if (!timelineActive) return false;
+        Phase p = phaseAt(now - shownAt);
+        collapse = p.collapse;
+        exit = p.exit;
+        return p.done;
+    }
+
+    private static float easeOut(float x) {
+        x = Math.max(0f, Math.min(1f, x));
+        float inv = 1f - x;
+        return 1f - inv * inv * inv;
+    }
+
+    private static float easeIn(float x) {
+        x = Math.max(0f, Math.min(1f, x));
+        return x * x;
+    }
+
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
@@ -193,18 +312,32 @@ public class VolumeHudView extends View {
             float dt = lastMs == 0 ? 0.016f : Math.min(0.05f, (now - lastMs) / 1000f);
             lastMs = now;
 
+            boolean finished = advanceTimeline(now);
+
             appear.step(dt);
             fill.step(dt);
             icon.step(dt);
             pulse.step(dt);
             invalidate();
 
-            if (!appear.settled() || !fill.settled() || !icon.settled() || !pulse.settled()) {
+            if (finished) {
+                animating = false;
+                lastMs = 0;
+                visible = false;
+                timelineActive = false;
+                collapse = 0f;
+                exit = 0f;
+                if (listener != null) listener.onHudHidden();
+                return;
+            }
+
+            if (timelineActive
+                    || !appear.settled() || !fill.settled()
+                    || !icon.settled() || !pulse.settled()) {
                 postOnAnimation(this);
             } else {
                 animating = false;
                 lastMs = 0;
-                if (!visible && listener != null) listener.onHudHidden();
             }
         }
     };
@@ -225,51 +358,69 @@ public class VolumeHudView extends View {
         float scale = (0.88f + 0.12f * a) * (1f + 0.035f * (float) Math.sin(
                 Math.min(1f, Math.max(0f, pulse.value)) * Math.PI));
         float ty = -rise * (1f - Math.min(1f, a));
-        float alpha = Math.max(0f, Math.min(1f, a * 1.45f));
-        if (alpha <= 0.001f) return;
+        float alpha = Math.max(0f, Math.min(1f, a * 1.45f)) * (1f - 0.85f * exit);
+        if (alpha <= 0.002f) return;
+
+        // collapsed box, centred on the full pill
+        float cw = hudW * (1f - COLLAPSE_X * collapse);
+        float ch = hudH * (1f - COLLAPSE_Y * collapse);
+        float ox = (hudW - cw) * 0.5f;
+        float oy = (hudH - ch) * 0.5f;
+        float r = ch * 0.5f;
+
+        // the contents vanish quickly; only the shell shrinks
+        float content = Math.max(0f, 1f - collapse * 3.2f);
+        // travel just far enough for the collapsed line to clear the left edge of
+        // the window; the window itself sits ~10dp inside the screen edge
+        float exitDx = -exit * (pad + hudW * (1f - COLLAPSE_X) + dp(14f));
 
         int save = canvas.save();
         canvas.translate(pad, pad + hudH / 2f);
         canvas.scale(scale, scale);
         canvas.translate(0f, -hudH / 2f + ty);
+        canvas.translate(exitDx, 0f);
 
         // pill
         pillPath.reset();
-        tmp.set(0f, 0f, hudW, hudH);
-        pillPath.addRoundRect(tmp, radius, radius, Path.Direction.CW);
+        tmp.set(ox, oy, ox + cw, oy + ch);
+        pillPath.addRoundRect(tmp, r, r, Path.Direction.CW);
 
         bgPaint.setColor(COLOR_MATERIAL);
         bgPaint.setAlpha((int) (Color.alpha(COLOR_MATERIAL) * alpha));
         canvas.drawPath(pillPath, bgPaint);
 
         // fill + glyphs are clipped to the pill
-        float fw = hudW * Math.max(0f, Math.min(1f, fill.value));
+        float fw = cw * Math.max(0f, Math.min(1f, fill.value));
         int c1 = canvas.save();
         canvas.clipPath(pillPath);
 
-        fillPaint.setColor(COLOR_FILL);
-        fillPaint.setAlpha((int) (255 * alpha));
-        tmp.set(0f, 0f, fw, hudH);
-        canvas.drawRect(tmp, fillPaint);
+        if (content > 0.001f) {
+            fillPaint.setColor(COLOR_FILL);
+            fillPaint.setAlpha((int) (255 * alpha * content));
+            tmp.set(ox, oy, ox + fw, oy + ch);
+            canvas.drawRect(tmp, fillPaint);
+
+            // subtle top shine
+            shinePaint.setAlpha((int) (255 * alpha * content));
+            canvas.drawRect(ox, oy, ox + cw, oy + ch, shinePaint);
+        }
 
         // hairline inner border
         strokePaint.setAlpha((int) (0x33 * alpha));
         canvas.drawPath(pillPath, strokePaint);
 
-        // subtle top shine
-        shinePaint.setAlpha((int) (255 * alpha));
-        canvas.drawRect(0f, 0f, hudW, hudH, shinePaint);
+        if (content > 0.001f) {
+            // glyph: white part right of the fill edge, dark part left of it
+            canvas.save();
+            canvas.clipRect(fw, 0f, hudW, hudH);
+            drawGlyph(canvas, Color.WHITE, alpha * content);
+            canvas.restore();
 
-        // glyph: white part right of the fill edge, dark part left of it
-        canvas.save();
-        canvas.clipRect(fw, 0f, hudW, hudH);
-        drawGlyph(canvas, Color.WHITE, alpha);
-        canvas.restore();
-
-        canvas.save();
-        canvas.clipRect(0f, 0f, fw, hudH);
-        drawGlyph(canvas, COLOR_GLYPH_DARK, alpha);
-        canvas.restore();
+            canvas.save();
+            canvas.clipRect(0f, 0f, fw, hudH);
+            drawGlyph(canvas, COLOR_GLYPH_DARK, alpha * content);
+            canvas.restore();
+        }
 
         canvas.restoreToCount(c1);
         canvas.restoreToCount(save);

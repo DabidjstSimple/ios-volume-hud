@@ -92,11 +92,20 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
 
+        <TextView
+            android:id="@+id/diag"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#66FFFFFF"
+            android:textSize="12sp"
+            android:lineSpacingExtra="3dp" />
+
         <Button
             android:id="@+id/btnToggle"
             android:layout_width="match_parent"
             android:layout_height="54dp"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="14dp"
             android:background="@drawable/btn_primary"
             android:text="Start the HUD"
             android:textAllCaps="false"
@@ -104,11 +113,22 @@
             android:textSize="15sp"
             android:textStyle="bold" />
 
+        <Button
+            android:id="@+id/btnTest"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/btn_ghost"
+            android:text="Show the HUD once"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="22dp"
-            android:text="How it works\n\n1 · Grant the overlay permission.\n2 · Start the HUD, then press a volume key anywhere on the phone — the pill appears in the top-left corner and fades after 1.6 s.\n3 · Drag the slider above to test without touching the keys.\n\nThe HUD is a single overlay window that is created once and reused, so it costs nothing while idle and never blocks touches."
+            android:text="How it works\n\n1 · Grant the overlay permission.\n2 · Start the HUD, then press a volume key anywhere on the phone.\n3 · “Show the HUD once” draws it immediately, so you can tell the overlay apart from the volume detection.\n\nThe pill holds for a second, collapses into a line, then slides off the left edge.\n\nIt is one overlay window, non-touchable, and it costs nothing while idle."
             android:textColor="#80FFFFFF"
             android:textSize="13sp"
             android:lineSpacingExtra="4dp" />

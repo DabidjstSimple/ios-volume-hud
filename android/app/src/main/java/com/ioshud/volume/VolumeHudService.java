@@ -8,87 +8,83 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.database.ContentObserver;
-import android.media.AudioManager;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
-import android.provider.Settings;
 
 /**
- * Watches the media volume and drives the HUD. Using a ContentObserver means
- * the app reacts to every source of volume change (hardware keys, apps,
- * Assistant, Bluetooth remotes) without needing an AccessibilityService.
+ * Watches the media volume and drives the HUD. Detection lives in
+ * {@link VolumeWatcher} (observer + broadcast + poll) because no single channel
+ * fires on every OEM skin.
  */
 public class VolumeHudService extends Service {
 
     public static final String ACTION_START = "com.ioshud.volume.START";
     public static final String ACTION_STOP = "com.ioshud.volume.STOP";
+    public static final String ACTION_PREVIEW = "com.ioshud.volume.PREVIEW";
 
     private static final String CHANNEL_ID = "hud";
     private static final int NOTIFICATION_ID = 42;
-    private static final int STEPS = 16;
 
-    private AudioManager audio;
+    /* --- diagnostics the activity reads to show what is going on --- */
+    static volatile boolean isRunning;
+    static volatile long lastEventMs;      // uptimeMillis of the last detected change
+    static volatile int lastStepSeen = -1;
+    static volatile boolean lastShowOk = true;
+    static volatile String lastError;
+    static volatile int eventsSeen;
+
+    private VolumeWatcher watcher;
     private HudOverlay overlay;
-    private ContentObserver observer;
     private Vibrator vibrator;
-    private int lastStep = -1;
-
-    static boolean isRunning;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         overlay = new HudOverlay(this);
+
+        if (!startForegroundCompat()) return;
         isRunning = true;
 
-        createChannel();
-        startForegroundCompat();
-        registerVolumeObserver();
+        watcher = new VolumeWatcher(this, new VolumeWatcher.Callback() {
+            @Override
+            public void onStep(int step) {
+                lastEventMs = SystemClock.uptimeMillis();
+                lastStepSeen = step;
+                eventsSeen++;
+                boolean endpoint = step == 0 || step == VolumeWatcher.STEPS;
+                show(step, endpoint);
+            }
+        });
+        watcher.start();
+    }
+
+    private void show(int step, boolean endpoint) {
+        if (overlay == null) return;
+        lastShowOk = overlay.show(step);
+        lastError = overlay.lastError;
+        buzz(endpoint);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        return START_STICKY;
-    }
-
-    private void registerVolumeObserver() {
-        observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
-            @Override
-            public void onChange(boolean selfChange) {
-                handleVolumeChanged();
-            }
-        };
-        try {
-            getContentResolver().registerContentObserver(
-                    Settings.System.getUriFor("volume_music"), false, observer);
-        } catch (Throwable ignored) {
+        if (ACTION_PREVIEW.equals(action)) {
+            // Lets the user prove the overlay path works without touching the keys.
+            int step = watcher != null ? watcher.currentStep() : 8;
+            lastEventMs = SystemClock.uptimeMillis();
+            lastStepSeen = step;
+            eventsSeen++;
+            show(step, false);
         }
-    }
-
-    private void handleVolumeChanged() {
-        if (audio == null) return;
-        int max = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-        int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
-        int step = Math.round(current * (float) STEPS / max);
-
-        if (step == lastStep) return;
-        boolean endpoint = lastStep != -1 && (step == 0 || step == STEPS);
-        lastStep = step;
-
-        overlay.show(step);
-        if (endpoint) buzz(true);
-        else buzz(false);
+        return START_STICKY;
     }
 
     private void buzz(boolean endpoint) {
@@ -120,7 +116,10 @@ public class VolumeHudService extends Service {
         nm.createNotificationChannel(channel);
     }
 
-    private void startForegroundCompat() {
+    /** @return true when the service is allowed to stay in the foreground. */
+    private boolean startForegroundCompat() {
+        createChannel();
+
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
@@ -137,7 +136,10 @@ public class VolumeHudService extends Service {
         Intent stop = new Intent(this, VolumeHudService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        b.addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
+        b.addAction(new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(
+                        this, android.R.drawable.ic_menu_close_clear_cancel),
+                "Stop", stopPi).build());
 
         Notification n = b.build();
         try {
@@ -146,24 +148,27 @@ public class VolumeHudService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, n);
             }
+            return true;
         } catch (Throwable t) {
-            // e.g. ForegroundServiceStartNotAllowedException on aggressive OEM builds
+            // e.g. ForegroundServiceStartNotAllowedException on aggressive OEM builds.
+            lastError = t.getClass().getSimpleName();
             isRunning = false;
             stopSelf();
+            return false;
         }
     }
 
     @Override
     public void onDestroy() {
         isRunning = false;
-        if (observer != null) {
-            try {
-                getContentResolver().unregisterContentObserver(observer);
-            } catch (Throwable ignored) {
-            }
-            observer = null;
+        if (watcher != null) {
+            watcher.stop();
+            watcher = null;
         }
-        if (overlay != null) overlay.destroy();
+        if (overlay != null) {
+            overlay.destroy();
+            overlay = null;
+        }
         super.onDestroy();
     }
 
