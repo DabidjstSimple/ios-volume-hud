@@ -5,6 +5,8 @@
 A recreation of the iPhone volume indicator: the pill, the material, the icon that inverts
 where the white fill passes under it, and the spring animations. Two builds are included.
 
+**Live demo:** https://dabidjstsimple.github.io/ios-volume-hud/ · **APK:** [Releases](../../releases/latest)
+
 | Build | File | Runs on |
 |---|---|---|
 | **Native Android app** | `iOS-Volume-HUD.apk` | Any Android 6.0+ device (minSdk 23). System-wide overlay. |
