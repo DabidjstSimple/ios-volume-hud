@@ -1,0 +1,15 @@
+{
+  "name": "iOS Volume HUD",
+  "short_name": "Volume HUD",
+  "description": "A pixel-faithful recreation of the iPhone volume indicator.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#07070A",
+  "theme_color": "#07070A",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
